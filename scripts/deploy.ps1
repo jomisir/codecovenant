@@ -20,6 +20,18 @@ function Step($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "  OK  $m" -ForegroundColor Green }
 function Die($m)  { Write-Host "  !!  $m" -ForegroundColor Red; exit 1 }
 
+# Run a native command and stop if it fails.
+#
+# $ErrorActionPreference only governs cmdlets. A native executable such as
+# python.exe that exits non-zero does NOT throw, so without this the script
+# happily prints "OK" after a crashed migration — which it did, and which is
+# far worse than failing loudly.
+function Invoke-Checked {
+  param([Parameter(Mandatory)][string]$What, [Parameter(Mandatory)][scriptblock]$Command)
+  & $Command
+  if ($LASTEXITCODE -ne 0) { Die "$What failed (exit $LASTEXITCODE). Nothing above this line succeeded." }
+}
+
 Set-Location (Join-Path $PSScriptRoot '..')
 $Root = Get-Location
 
@@ -111,10 +123,54 @@ if (-not $env:DJANGO_SECRET_KEY) {
 # `migrate` is what creates the schema. Do not hand-load a SQL dump instead, or
 # django_migrations ends up empty and the next migrate rebuilds everything on
 # top of existing tables.
-python manage.py migrate --noinput
+# Fail fast with a readable message rather than a 60-line traceback when the
+# pooler is unreachable or the credentials are wrong.
+Write-Host '  Testing the connection ...' -ForegroundColor DarkGray
+$Probe = @'
+import os, sys, psycopg2
+try:
+    psycopg2.connect(
+        host=os.environ["POSTGRES_HOST"], port=os.environ["POSTGRES_PORT"],
+        dbname=os.environ["POSTGRES_DB"], user=os.environ["POSTGRES_USER"],
+        password=os.environ["POSTGRES_PASSWORD"], connect_timeout=15,
+    ).close()
+except Exception as exc:
+    sys.stderr.write(f"{exc}\n"); sys.exit(1)
+'@
+$Probe | python -
+if ($LASTEXITCODE -ne 0) {
+  $Other = if ($env:POSTGRES_HOST -like 'aws-0-*') { $env:POSTGRES_HOST -replace '^aws-0-', 'aws-1-' }
+           elseif ($env:POSTGRES_HOST -like 'aws-1-*') { $env:POSTGRES_HOST -replace '^aws-1-', 'aws-0-' }
+           else { $null }
+  # "server closed the connection unexpectedly" from a pooler that accepted the
+  # TCP connection almost always means the tenant lives on the other shard.
+  if ($Other) {
+    Write-Host "  Retrying on the other pooler shard: $Other" -ForegroundColor DarkGray
+    $env:POSTGRES_HOST = $Other
+    $Probe | python -
+  }
+  if ($LASTEXITCODE -ne 0) {
+    Die @"
+Could not connect to Postgres.
+
+  host $($env:POSTGRES_HOST)  user $($env:POSTGRES_USER)
+
+If it says 'server closed the connection unexpectedly', the host is reachable
+but is not the shard your project is on - use the Connect button in the
+Supabase dashboard to get the exact host, or re-run and enter just the project
+ref so both shards are probed.
+
+If it says 'password authentication failed', reset the password under
+Project Settings -> Database.
+"@
+  }
+}
+Ok "Connected to $($env:POSTGRES_HOST)"
+
+Invoke-Checked 'migrate' { python manage.py migrate --noinput }
 Ok 'Schema applied'
 
-python manage.py seed
+Invoke-Checked 'seed' { python manage.py seed }
 Ok 'Seed data loaded'
 Set-Location $Root
 
