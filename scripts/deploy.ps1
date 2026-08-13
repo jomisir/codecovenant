@@ -113,7 +113,7 @@ Ok "Connecting as $($env:POSTGRES_USER) to $($env:POSTGRES_HOST):$($env:POSTGRES
 Set-Location (Join-Path $Root 'backend')
 if (-not (Test-Path '.venv')) { python -m venv .venv }
 & '.\.venv\Scripts\Activate.ps1'
-python -m pip install -q -r requirements.txt
+Invoke-Checked 'pip install' { python -m pip install -q -r requirements.txt }
 
 $env:DJANGO_SETTINGS_MODULE = 'config.settings.dev'
 if (-not $env:DJANGO_SECRET_KEY) {
