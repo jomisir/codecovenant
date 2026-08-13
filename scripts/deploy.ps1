@@ -180,7 +180,20 @@ Step '2/3  Deploy the frontend to Vercel'
 if (-not (Get-Command vercel -ErrorAction SilentlyContinue)) { npm install -g vercel@latest }
 
 Set-Location (Join-Path $Root 'frontend')
-npm install --no-audit --no-fund
+Invoke-Checked 'npm install' { npm install --no-audit --no-fund }
+
+# Keep the upload small. Without this the CLI walks .next and the Playwright
+# browsers pulled in during development, and a slow or filtered connection
+# gives up with a bare "fetch failed".
+@'
+node_modules
+.next
+out
+.vercel
+*.log
+shot.mjs
+find-overflow.mjs
+'@ | Set-Content -Path '.vercelignore' -Encoding utf8
 
 $ApiBase = $env:API_BASE_URL
 if (-not $ApiBase) {
@@ -194,7 +207,35 @@ if ($ApiBase) {
   $DeployArgs += @('--build-env', "API_BASE_URL=$ApiBase", '--env', "API_BASE_URL=$ApiBase")
 }
 
-$Url = (vercel @DeployArgs | Select-Object -Last 1)
+# Retried, because "fetch failed" from the Vercel CLI is usually a transient
+# upload error rather than a real rejection.
+$Url = $null
+foreach ($Attempt in 1..3) {
+  $Output = & vercel @DeployArgs 2>&1
+  $Output | ForEach-Object { Write-Host "  $_" }
+  $Candidate = ($Output | Where-Object { $_ -match '^https://\S+\.vercel\.app' } | Select-Object -Last 1)
+  if ($LASTEXITCODE -eq 0 -and $Candidate) { $Url = "$Candidate".Trim(); break }
+  if ($Attempt -lt 3) {
+    Write-Host "  Attempt $Attempt failed, retrying in 5s ..." -ForegroundColor DarkGray
+    Start-Sleep -Seconds 5
+  }
+}
+
+if (-not $Url) {
+  Die @"
+Vercel deploy did not return a URL.
+
+The project exists on Vercel, so authentication is fine - the upload failed.
+Run it directly to see the real error:
+
+    cd frontend
+    vercel --prod
+
+'fetch failed' there is almost always the network. A VPN, a corporate
+firewall, or IPv6 trouble will all do it; a phone hotspot is the quickest
+test.
+"@
+}
 Ok "Frontend live at $Url"
 Set-Location $Root
 
