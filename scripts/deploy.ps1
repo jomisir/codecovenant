@@ -26,25 +26,48 @@ $Root = Get-Location
 # ---------------------------------------------------------------------------
 Step '1/3  Supabase database'
 # ---------------------------------------------------------------------------
-# Where to get the URI:
-#   Supabase dashboard -> Project Settings -> Database -> Connection string
-#   -> URI tab -> "Session pooler"
+# You do not need the connection string. Give the project ref and this works
+# out the rest, because the dashboard has moved that string around repeatedly
+# (Settings -> Database, then a "Connect" button in the top bar) and the pooler
+# hostname carries an `aws-0` / `aws-1` shard prefix that is not derivable from
+# the project ref — it has to be probed.
 #
-# Two things about that string trip everyone up, so this handles both:
-#
-#   1. Supabase prints the password as the literal text [YOUR-PASSWORD]. It is
-#      a placeholder, not your password.
-#   2. If you substitute a password containing @ : / ? # or %, the URI no
-#      longer parses — the authority splits on the wrong character.
-#
-# So the password is asked for separately and never goes through URI parsing.
-Write-Host '  Supabase dashboard -> Project Settings -> Database'
-Write-Host '     -> Connection string -> URI tab -> Session pooler' -ForegroundColor DarkGray
-Write-Host '  Paste it as shown. Leave [YOUR-PASSWORD] in place; you are asked for it next.' -ForegroundColor DarkGray
+# Pasting a full URI still works if you have one.
+Write-Host '  Enter your project ref (the id in the dashboard URL), or paste a full'
+Write-Host '  connection URI if you have one. Ref for this project: yxjfvuvpbofcyuabfpuh' -ForegroundColor DarkGray
 
 $Uri = $env:DATABASE_URL
-if (-not $Uri) { $Uri = Read-Host '  URI' }
-if (-not $Uri) { Die 'No connection URI given.' }
+if (-not $Uri) { $Uri = Read-Host '  Project ref or URI' }
+if (-not $Uri) { Die 'Nothing entered.' }
+
+# A bare ref: probe the pooler shards and build the connection ourselves.
+if ($Uri -notmatch '://') {
+  $Ref = $Uri.Trim()
+  $Region = if ($env:SUPABASE_REGION) { $env:SUPABASE_REGION } else { 'eu-central-1' }
+  Write-Host "  Probing pooler hosts for $Region ..." -ForegroundColor DarkGray
+
+  $Found = $null
+  foreach ($Shard in @('aws-1', 'aws-0')) {
+    $Candidate = "$Shard-$Region.pooler.supabase.com"
+    try {
+      $Test = Test-NetConnection -ComputerName $Candidate -Port 5432 -InformationLevel Quiet -WarningAction SilentlyContinue
+    } catch { $Test = $false }
+    if ($Test) { $Found = $Candidate; break }
+  }
+  if (-not $Found) {
+    Die @"
+Could not reach either pooler host on port 5432.
+
+  Tried: aws-1-$Region.pooler.supabase.com
+         aws-0-$Region.pooler.supabase.com
+
+Usually a firewall or corporate network blocking outbound 5432. Try a phone
+hotspot, or get the exact host from the dashboard's Connect button.
+"@
+  }
+  Ok "Pooler reachable at $Found"
+  $Uri = "postgresql://postgres.$Ref@$Found:5432/postgres"
+}
 
 # Blank out the password before parsing, so a real one cannot break the parse.
 # The `.*` is greedy on purpose: it runs to the LAST '@', which is the one
