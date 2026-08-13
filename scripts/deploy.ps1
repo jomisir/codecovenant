@@ -26,29 +26,54 @@ $Root = Get-Location
 # ---------------------------------------------------------------------------
 Step '1/3  Supabase database'
 # ---------------------------------------------------------------------------
-# Copy the URI from:
-#   Supabase dashboard -> Project Settings -> Database -> Connection string -> URI
-# Use the SESSION pooler (port 5432). The transaction pooler on 6543 does not
-# support the prepared statements Django's ORM relies on.
+# Where to get the URI:
+#   Supabase dashboard -> Project Settings -> Database -> Connection string
+#   -> URI tab -> "Session pooler"
+#
+# Two things about that string trip everyone up, so this handles both:
+#
+#   1. Supabase prints the password as the literal text [YOUR-PASSWORD]. It is
+#      a placeholder, not your password.
+#   2. If you substitute a password containing @ : / ? # or %, the URI no
+#      longer parses — the authority splits on the wrong character.
+#
+# So the password is asked for separately and never goes through URI parsing.
+Write-Host '  Supabase dashboard -> Project Settings -> Database'
+Write-Host '     -> Connection string -> URI tab -> Session pooler' -ForegroundColor DarkGray
+Write-Host '  Paste it as shown. Leave [YOUR-PASSWORD] in place; you are asked for it next.' -ForegroundColor DarkGray
+
 $Uri = $env:DATABASE_URL
-if (-not $Uri) {
-  Write-Host '  Paste your Supabase connection URI (session pooler, port 5432).'
-  Write-Host '  Paste it exactly as shown - special characters are handled for you.' -ForegroundColor DarkGray
-  $Uri = Read-Host '  URI'
-}
+if (-not $Uri) { $Uri = Read-Host '  URI' }
 if (-not $Uri) { Die 'No connection URI given.' }
 
-# Parse with .NET rather than string-splitting, so a password containing
-# ! @ % or : survives intact.
-try { $Parsed = [System.Uri]$Uri } catch { Die 'Could not parse that URI. It should start with postgresql://' }
-$UserInfo = $Parsed.UserInfo -split ':', 2
-$env:POSTGRES_HOST     = $Parsed.Host
-$env:POSTGRES_PORT     = if ($Parsed.Port -gt 0) { "$($Parsed.Port)" } else { '5432' }
-$env:POSTGRES_DB       = $Parsed.AbsolutePath.TrimStart('/')
+# Blank out the password before parsing, so a real one cannot break the parse.
+# The `.*` is greedy on purpose: it runs to the LAST '@', which is the one
+# separating credentials from the host. A lazy match would stop at the first
+# '@' inside a password like `1qaz2wsx!QAZ@WSX%` and fold the remainder into
+# the username.
+$Sanitised = $Uri -replace '://([^:/@]+):.*@', '://$1@'
+try { $Parsed = [System.Uri]$Sanitised } catch {
+  Die 'Could not parse that. It should look like postgresql://postgres.xxxx:[YOUR-PASSWORD]@aws-0-region.pooler.supabase.com:5432/postgres'
+}
+if (-not $Parsed.Host) { Die 'That URI has no hostname. Copy the whole line from the dashboard.' }
+
+$env:POSTGRES_HOST = $Parsed.Host
+$env:POSTGRES_PORT = if ($Parsed.Port -gt 0) { "$($Parsed.Port)" } else { '5432' }
+$env:POSTGRES_DB   = $Parsed.AbsolutePath.TrimStart('/')
 if (-not $env:POSTGRES_DB) { $env:POSTGRES_DB = 'postgres' }
-$env:POSTGRES_USER     = [System.Uri]::UnescapeDataString($UserInfo[0])
-$env:POSTGRES_PASSWORD = if ($UserInfo.Count -gt 1) { [System.Uri]::UnescapeDataString($UserInfo[1]) } else { '' }
-Ok "Parsed connection for $($env:POSTGRES_HOST):$($env:POSTGRES_PORT)"
+$env:POSTGRES_USER = [System.Uri]::UnescapeDataString(($Parsed.UserInfo -split ':', 2)[0])
+
+if ($env:POSTGRES_PORT -eq '6543') {
+  Die 'That is the transaction pooler. Django needs the SESSION pooler on port 5432.'
+}
+
+# Read as a SecureString so it is not echoed to the terminal or left in history.
+$Secure = Read-Host '  Database password' -AsSecureString
+$env:POSTGRES_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+  [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure))
+if (-not $env:POSTGRES_PASSWORD) { Die 'No password given.' }
+
+Ok "Connecting as $($env:POSTGRES_USER) to $($env:POSTGRES_HOST):$($env:POSTGRES_PORT)"
 
 Set-Location (Join-Path $Root 'backend')
 if (-not (Test-Path '.venv')) { python -m venv .venv }
