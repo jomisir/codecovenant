@@ -1,0 +1,65 @@
+# Local development stack.
+#
+# Production must not use this file as-is: the database password is a
+# development default, and the data-localisation requirement in
+# docs/COMPLIANCE.md means production Postgres belongs on Ethiopian-hosted
+# infrastructure, not in a container next to the app.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-jebena}
+      POSTGRES_USER: ${POSTGRES_USER:-jebena}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jebena_dev}
+    ports:
+      - "5432:5432"
+    volumes:
+      - jebena_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-jebena} -d ${POSTGRES_DB:-jebena}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    command: >
+      sh -c "python manage.py migrate &&
+             python manage.py seed &&
+             python manage.py runserver 0.0.0.0:8000"
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.dev
+      POSTGRES_HOST: db
+      # Inside the compose network there is exactly one proxy hop in front of
+      # Django (none, in fact) — see the note in .env.example about why this
+      # value has to match the real deployment topology.
+      TRUSTED_PROXY_HOPS: "0"
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+
+  frontend:
+    build:
+      context: ./frontend
+    command: sh -c "npm run dev"
+    environment:
+      API_BASE_URL: http://backend:8000/api/v1
+      NEXT_PUBLIC_SITE_NAME: Jebena Link
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+
+volumes:
+  jebena_pgdata:

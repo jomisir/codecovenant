@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-labelledby="favicon-title">
+  <title id="favicon-title">Jebena Link</title>
+  <!--
+    Favicon variant.
+
+    Not the same file as jebena-mark.svg scaled down. A favicon is read at
+    16-32px, where thin strokes vanish and small holes fill in, so this version
+    is deliberately coarser:
+
+      * cropped tight to the silhouette, so the mark fills the square
+      * heavier strokes on handle, neck and spout
+      * the finial is dropped — at 16px it was one stray pixel
+      * the stream is thicker and the cup band has two triangles, not three
+
+    The disc behind it uses the brand colours directly rather than
+    currentColor: a browser tab has no theme context to inherit from, and a
+    transparent favicon disappears against a matching tab bar.
+  -->
+  <rect width="192" height="192" rx="42" fill="#F1F3ED" />
+  <g transform="translate(14, 12) scale(0.80)">
+    <g fill="#1A1512" stroke="#1A1512" stroke-linecap="round">
+      <path d="M 66,62 C 38,28 6,48 22,88" fill="none" stroke-width="19" />
+      <path d="M 88,74 C 104,54 122,44 142,38" fill="none" stroke-width="30" />
+      <path d="M 102,106 C 128,110 141,124 141,140" fill="none" stroke-width="21" />
+      <circle cx="68" cy="102" r="44" stroke="none" />
+      <ellipse cx="154" cy="38" rx="25" ry="16" transform="rotate(-22 154 38)" stroke="none" />
+    </g>
+    <path d="M 133,138 L 149,138 L 149,180 L 133,180 Z" fill="#1A1512" />
+    <path fill="#1A1512" fill-rule="evenodd"
+          d="M 106,174
+             L 176,174
+             L 168,200
+             C 166,207 160,211 153,211
+             L 129,211
+             C 122,211 116,207 114,200 Z
+             M 122,185 L 138,185 L 130,201 Z
+             M 144,185 L 160,185 L 152,201 Z" />
+  </g>
+</svg>

@@ -1,0 +1,41 @@
+# Secrets — never commit a filled-in environment file.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+*.sqlite3
+
+# Django
+backend/staticfiles/
+backend/media/
+backend/jebena-dev.sqlite3
+
+# Node / Next
+node_modules/
+.next/
+out/
+next-env.d.ts
+.vercel
+*.tsbuildinfo
+
+# Scratch — screenshot and overflow helpers used during development
+frontend/shot.mjs
+frontend/find-overflow.mjs
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 214" role="img" aria-labelledby="jebena-mark-title">
+  <title id="jebena-mark-title">A jebena pouring coffee into a cup</title>
+  <!--
+    The Jebena Link mark.
+
+    One vessel, many cups — which is the product: pooled attention distributed
+    across many companies. The jebena pours; it never breaks.
+
+    Everything is `currentColor`, so the mark takes the colour of its context
+    and needs no second fill in dark mode.
+
+    Construction notes, because they are the reason it survives being shrunk to
+    a 16px favicon:
+
+      * Handle, neck and spout are stroked arcs with round caps, not filled
+        outlines. Stroke width is the tube diameter, so the thickness stays
+        even round the curves and can be tuned in one number.
+      * The handle hole is the gap between its arc and the body, so it is a
+        real hole at any size rather than a punched shape that fills in.
+      * The tibeb triangles are cut through the cup with fill-rule evenodd, so
+        the page background shows through and no pale fill is carried into
+        dark mode.
+
+    The `pour` group is the only animated part — see .pour-stream in the
+    frontend stylesheet, dropped under prefers-reduced-motion.
+  -->
+
+  <!-- Vessel: body, handle, neck, spout. -->
+  <g fill="currentColor" stroke="currentColor" stroke-linecap="round">
+    <!-- Handle: arcs well clear of the body and lands back on its left side.
+         The clearance at the apex is about 18 units against a 15 stroke, which
+         is what keeps the hole open when the mark is rendered at 16px. -->
+    <path d="M 66,62 C 38,28 6,48 22,88" fill="none" stroke-width="15" />
+    <!-- Neck -->
+    <path d="M 88,74 C 104,54 122,44 140,38" fill="none" stroke-width="26" />
+    <!-- Spout: leaves the body to the right and turns to face straight down.
+         It stops short of the cup so the stream reads as a separate, thinner
+         thing — a fat continuous column looks like a pipe, not a pour. -->
+    <path d="M 102,106 C 128,110 141,124 141,140" fill="none" stroke-width="17" />
+    <!-- Body -->
+    <circle cx="68" cy="102" r="42" stroke="none" />
+    <!-- Lid: a cone set across the end of the neck. -->
+    <ellipse cx="152" cy="38" rx="23" ry="14" transform="rotate(-22 152 38)" stroke="none" />
+    <!-- Finial. The base sits well inside the lid so the two read as one. -->
+    <path d="M 157,25 L 181,6 L 172,32 Z" stroke="none" />
+  </g>
+
+  <!-- The pour. Separate group so it can be animated on its own. -->
+  <g class="pour" fill="currentColor">
+    <path class="pour-stream" d="M 136,138 L 146,138 L 146,181 L 136,181 Z" />
+  </g>
+
+  <!-- Cup -->
+  <g fill="currentColor" fill-rule="evenodd">
+    <path d="M 110,176
+             L 172,176
+             L 165,200
+             C 163,207 158,210 152,210
+             L 130,210
+             C 124,210 119,207 117,200 Z
+             M 119,186 L 132,186 L 125.5,200 Z
+             M 135,186 L 148,186 L 141.5,200 Z
+             M 151,186 L 164,186 L 157.5,200 Z" />
+  </g>
+</svg>

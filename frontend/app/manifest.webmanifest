@@ -1,0 +1,14 @@
+{
+  "name": "Jebena Link",
+  "short_name": "Jebena",
+  "description": "Structured disclosure and introductions between Ethiopian founders and investors.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f1f3ed",
+  "theme_color": "#7f9068",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
