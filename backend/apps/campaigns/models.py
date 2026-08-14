@@ -30,6 +30,7 @@ import uuid
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Sum
@@ -54,14 +55,31 @@ class CampaignStatus(models.TextChoices):
 
 class FundingModel(models.TextChoices):
     """
-    Deliberately a one-value enum.
+    Two values, only one of which can currently produce a row.
 
-    It exists so the value is explicit on every row and in every API response,
-    and so that adding an equity or revenue-share model is a visible schema
-    change that has to pass review, not a quiet flag flip.
+    REWARD_DONATION is what this platform operates today: a contribution buys
+    goodwill or a token reward and confers no financial right whatsoever.
+
+    EQUITY_INVESTMENT is present because the architecture calls for investment
+    crowdfunding as the eventual model, and a mode that is not representable
+    cannot be reviewed, tested or planned for. It is gated off:
+
+      * `JEBENA["INVESTMENT_CROWDFUNDING_ENABLED"]` defaults to False and
+        `Campaign.clean()` refuses the mode outright while it is.
+      * Turning that on is not sufficient. The CHECK constraint
+        `investment_campaign_names_its_licence` means an equity row cannot
+        physically exist without `licence_reference` naming the ECMA
+        authorisation it was published under — so if the switch is ever flipped
+        in error, the database still refuses the row.
+
+    Directive No. 1009/2024 names "Crowdfunding Intermediary" as a licensed
+    category under the Capital Market Proclamation No. 1248/2021. Until that
+    licence is held, offering equity through this platform is unlicensed
+    securities intermediation. See docs/COMPLIANCE.md.
     """
 
     REWARD_DONATION = "reward_donation", "Reward and donation based"
+    EQUITY_INVESTMENT = "equity_investment", "Equity investment (requires ECMA licence)"
 
 
 class CampaignQuerySet(TenantScopedQuerySet):
@@ -92,6 +110,11 @@ class Campaign(TenantScopedModel):
     funding_model = models.CharField(
         max_length=20, choices=FundingModel.choices, default=FundingModel.REWARD_DONATION
     )
+    #: The ECMA authorisation an investment campaign was published under.
+    #: Empty for reward/donation campaigns, which need none. Required by CHECK
+    #: constraint for equity ones, so the licence is recorded on the row rather
+    #: than asserted in a settings file somewhere else entirely.
+    licence_reference = models.CharField(max_length=120, blank=True)
     target_birr = models.DecimalField(
         max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("1000.00"))]
     )
@@ -165,12 +188,50 @@ class Campaign(TenantScopedModel):
                 ),
                 name="live_campaign_requires_approval",
             ),
+            # An equity campaign must name the licence it was published under.
+            # This is the backstop for the settings switch in clean(): a flag
+            # can be flipped by anyone with the environment, a CHECK constraint
+            # cannot, and an unlicensed equity offering is the single most
+            # serious thing this codebase could accidentally do.
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(funding_model="equity_investment")
+                    | ~models.Q(licence_reference="")
+                ),
+                name="investment_campaign_names_its_licence",
+            ),
         ]
 
     def __str__(self) -> str:
         return self.title_en
 
+    def clean(self):
+        super().clean()
+        from django.conf import settings as django_settings
+
+        if self.funding_model == FundingModel.EQUITY_INVESTMENT:
+            jebena = getattr(django_settings, "JEBENA", {})
+            if not jebena.get("INVESTMENT_CROWDFUNDING_ENABLED", False):
+                raise ValidationError(
+                    {
+                        "funding_model": (
+                            "Equity investment campaigns are not enabled. Offering "
+                            "equity to the public requires a Crowdfunding "
+                            "Intermediary licence under Directive No. 1009/2024. "
+                            "See docs/COMPLIANCE.md before enabling this."
+                        )
+                    }
+                )
+            if not self.licence_reference.strip():
+                raise ValidationError(
+                    {"licence_reference": "Name the ECMA authorisation this campaign is published under."}
+                )
+
     def save(self, *args, **kwargs):
+        # Unlike most models here, this one validates on every save rather than
+        # relying on the serializer. The funding-model gate has to hold for the
+        # shell, for management commands and for data migrations too.
+        self.clean()
         if not self.slug:
             base = slugify(self.title_en) or "campaign"
             slug, suffix = base, 2

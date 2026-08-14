@@ -322,6 +322,19 @@ JEBENA = {
     "CROWDFUNDING_ENABLED": env_bool("CROWDFUNDING_ENABLED", True),
     # A contribution buys no security. Enforced in campaigns/models.py.
     "CROWDFUNDING_MODEL": "reward_donation",
+    # Investment (equity) crowdfunding. Off, and not a switch to flip casually.
+    #
+    # The conceptual architecture names investment crowdfunding as the eventual
+    # model and excludes donation, reward and pre-order modes from product
+    # scope. This build ships the opposite as the *operating* mode, because
+    # equity crowdfunding in Ethiopia requires a Crowdfunding Intermediary
+    # licence under Directive No. 1009/2024, which this platform does not hold.
+    #
+    # So the investment mode is present, representable and reviewable, and
+    # refused at three layers until the licence exists: this flag, a check in
+    # Campaign.clean(), and a CHECK constraint requiring every equity row to
+    # name its authorisation. Read docs/COMPLIANCE.md before changing it.
+    "INVESTMENT_CROWDFUNDING_ENABLED": env_bool("INVESTMENT_CROWDFUNDING_ENABLED", False),
     "CONTRIBUTION_MIN_BIRR": env("CONTRIBUTION_MIN_BIRR", "10.00"),
     "CONTRIBUTION_MAX_BIRR": env("CONTRIBUTION_MAX_BIRR", "50000.00"),
     "CAMPAIGN_MAX_TARGET_BIRR": env("CAMPAIGN_MAX_TARGET_BIRR", "5000000.00"),

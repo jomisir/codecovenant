@@ -163,34 +163,68 @@ founder should be able to read exactly what will be checked before they start.
 
 ---
 
-## RBAC
+## Authorisation
 
-Five roles, one capability matrix in
-[`backend/apps/accounts/roles.py`](backend/apps/accounts/roles.py). Nothing
-re-implements a permission check with an inline role comparison.
+Full detail in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The shape:
 
-| Role | Holds |
-|---|---|
-| **superadmin** | Everything. The only role that can create console accounts, assign roles, and change the console IP allowlist. |
-| **admin** | Users, verifications, campaign approval, and the money controls (disbursement approve/execute, refunds). |
-| **moderator** | Review and verification. **No money capability at all** — can suspend a campaign, can never approve or execute a payout. |
-| **investor** | Discovery, signal, watchlist, introductions. Never has capital held by the platform. |
-| **startup** | Its own tenant: profile, disclosure, documents, campaign; responds to introductions. |
+**One account, many contexts.** A person has one account for life and *acts as*
+several things — themselves, each organisation they belong to, the platform
+administration. A `role` column on the user breaks the first time somebody is
+both a founder and an angel investor, which in Addis is the common case.
 
-Separations enforced by tests in [`backend/tests/test_rbac.py`](backend/tests/test_rbac.py):
-a moderator's capability set never intersects the money capabilities; only a
-superadmin edits the allowlist; introductions flow one way.
+**Permissions in code, roles in data.** `backend/apps/authorisation/catalog.py`
+fixes the ~70 capabilities that can exist; administrators build roles from it
+through the UI. An attacker with database access cannot mint a capability the
+code never anticipated, and a customer's org chart is still editable at 2am.
+
+**A grant is five things**: account × role × scope × window × context-kind.
+Scope is a *ceiling* — each permission resolves to the widest scope it declares
+that stays under it, and one that declares nothing under it is dropped rather
+than widened to fit.
+
+Five invariants enforced when the grant is *created*, not when it is used:
+no self-escalation · protected permissions need a superadmin · dual control ·
+separation of duties · high-risk grants expire.
+
+Nothing branches on a role *name*. `if role.name == "Admin"` is how a customer
+renaming a role becomes a privilege escalation; a test asserts renaming changes
+nothing.
+
+The administration is itself a tenant with seven teams (moderation, customer
+service, compliance, identity, payments, risk, audit), so access reviews and
+authorisation tests work on administrators with no second implementation. The
+Superadmin role deliberately excludes `admin.audit.view` — the account that
+creates administrators is not the account that audits them.
 
 ---
 
 ## Multitenancy
 
-A **Tenant** is an organisation — in practice almost always a startup. Shared
-database, shared schema, mandatory `tenant` foreign key on every tenant-owned
-table, and querysets that refuse to run unscoped
-(`TenantScopedQuerySet.for_user()`). Console roles do **not** get a free widening
-in that helper; a view that legitimately needs every row calls `.all()`
-explicitly, so the widening is visible at the call site.
+**Two planes.** The control plane (`public` schema) holds identity, the
+organisation registry, authorisation, verification and the marketplace — the
+things that are meant to be queried across organisations. Each organisation
+also gets **its own Postgres schema** holding its private workspace: drafts,
+internal notes, working documents, deal-room material.
+
+Private-plane tables carry no `organisation` foreign key. The schema *is* the
+scope, so a forgotten `.filter(organisation=…)` — the most common multi-tenant
+leak there is — cannot reach them.
+
+```python
+with schema_context(org):
+    WorkspaceNote.objects.filter(...)   # that org's schema only
+
+WorkspaceNote.objects.all()             # RuntimeError, never a silent fallback
+```
+
+`django-tenants` was not adopted wholesale: it routes on the `Host` header, and
+a tenant boundary must not depend on an input the client chooses. The active
+organisation comes from a server-side context selection, re-validated against
+live membership on every request — so removing someone takes effect on their
+next call, not at token expiry.
+
+The older shared-schema `Tenant` model still backs the feature apps and is
+being migrated behind `Organisation`.
 
 ---
 
@@ -226,6 +260,11 @@ decisions, consent changes, and every money event.
 | `security_audit_log` | Model `save()`/`delete()` raise **and** a Postgres trigger blocks UPDATE/DELETE |
 | `campaigns_ledger_entry` | Same — model guard plus trigger |
 | `intros_request_event` | Model guard |
+| `audit_event` | Model guard, trigger, **and** a per-row hash chain — `verify_chain()` locates any break |
+| `identity_consent_grant` | Model guard plus trigger; withdrawal appends a row rather than flipping one |
+| `identity_security_event` | Model guard plus trigger |
+| `verify_claim_decision` | Model guard plus trigger |
+| `admin_case_event` | Model guard plus trigger |
 
 The model layer only protects code that goes through the ORM. The triggers make
 it true for anything that can reach the database — a shell, a psql session, a
@@ -280,10 +319,25 @@ plain `ILIKE` over Ethiopic text crawls without them.
 cd backend && python manage.py test tests
 ```
 
-78 tests. The ones that matter are the negative cases: a moderator holding no
-money capability, a spoofed `X-Forwarded-For` failing to reach the console, a
-self-approved payout rejected by the database, a duplicate webhook not crediting
-a campaign twice, and an equity funding model blocked under every configuration.
+127 tests. The ones that matter are the negative cases — 44 of them do nothing
+but assert a refusal:
+
+- a founder asking to act for another organisation resolves to no access at all
+- a workspace row that does not exist outside its own schema
+- `search_path` restored even when the block raises
+- nobody granting a permission they do not hold themselves
+- an organisation role refusing to contain `admin.*` anything
+- request-refund and approve-refund refusing to land on one account
+- break-glass refusing self-approval by either the requester or the subject
+- an audit entry surviving `.update()` because the trigger refuses it
+- a forged audit row located precisely by the hash chain
+- a trade licence that stops gating the moment it expires, not overnight
+- an equity funding model blocked by the flag, by `clean()`, **and** by a CHECK
+  constraint
+
+`TestPositivePathsStillWork` is the tripwire: most refusal tests would keep
+passing if the code they exercise were deleted, so a handful of positives
+confirm the machinery is still there.
 
 ---
 
@@ -306,7 +360,7 @@ backend/            Django + DRF
   scripts/run_rules.py
 frontend/           React 19 + Next.js 15
 brand/              logo, favicon, app icons
-docs/               COMPLIANCE.md, RBAC.md
+docs/               ARCHITECTURE.md, COMPLIANCE.md, RBAC.md, DEPLOY.md
 ```
 
 ---
@@ -320,7 +374,13 @@ docs/               COMPLIANCE.md, RBAC.md
 - **Licensing.** Track B needs the licences described above. The stated path is
   the ECMA regulatory sandbox first.
 - **KYC/AML.** Designed for, not implemented at production grade. Fayda eKYC is
-  on the roadmap.
+  on the roadmap; the claim types are already modelled.
+- **Two authorisation systems in the tree.** The new control plane
+  (`apps/identity`, `apps/organisations`, `apps/authorisation`) is complete and
+  tested, but the feature apps still resolve permissions through the older
+  static five-role matrix in `apps/accounts/roles.py`. Both work; migrating the
+  view layer across is the next piece of work, and until it lands
+  `apps/accounts/roles.py` remains the live path for the existing endpoints.
 
 Judges and regulators respect a disclosed gap far more than an undisclosed one.
 

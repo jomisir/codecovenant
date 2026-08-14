@@ -7,7 +7,9 @@ that stop the platform mishandling money that belongs to someone else.
 
 from decimal import Decimal
 
+from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -21,6 +23,7 @@ from apps.campaigns.models import (
     ContributionStatus,
     Disbursement,
     DisbursementStatus,
+    FundingModel,
     LedgerEntryType,
 )
 from apps.catalog.models import Sector
@@ -316,3 +319,62 @@ class CampaignConstraintTests(TestCase):
     def test_funding_model_is_reward_based_only(self):
         _, _, _, campaign = make_world()
         self.assertEqual(campaign.funding_model, "reward_donation")
+
+
+class InvestmentCrowdfundingGateTests(TestCase):
+    """
+    The investment mode exists, is refused, and stays refused.
+
+    The conceptual architecture names investment crowdfunding as the eventual
+    model. Ethiopian law puts it behind a Crowdfunding Intermediary licence
+    (Directive No. 1009/2024) that this platform does not hold. These tests are
+    what keep the gap from being closed by accident.
+    """
+
+    def setUp(self):
+        self.tenant, self.founder, self.startup, self.campaign = make_world()
+
+    def _equity_campaign(self, **extra):
+        return Campaign(
+            tenant=self.tenant, startup=self.startup, title_en="Equity round",
+            target_birr=Decimal("500000.00"),
+            funding_model=FundingModel.EQUITY_INVESTMENT,
+            **extra,
+        )
+
+    def test_an_equity_campaign_is_refused_while_the_flag_is_off(self):
+        with self.assertRaises(ValidationError) as caught:
+            self._equity_campaign(licence_reference="ECMA/CF/2027/001").save()
+        self.assertIn("licence", str(caught.exception).lower())
+
+    def test_the_flag_defaults_to_off(self):
+        self.assertFalse(
+            django_settings.JEBENA.get("INVESTMENT_CROWDFUNDING_ENABLED", False),
+            "investment crowdfunding must ship disabled",
+        )
+
+    def test_turning_the_flag_on_is_not_enough_without_a_licence_reference(self):
+        jebena = dict(django_settings.JEBENA, INVESTMENT_CROWDFUNDING_ENABLED=True)
+        with override_settings(JEBENA=jebena):
+            with self.assertRaises(ValidationError) as caught:
+                self._equity_campaign().save()
+            self.assertIn("licence_reference", str(caught.exception))
+
+    def test_the_database_refuses_an_unlicensed_equity_row_even_past_the_orm(self):
+        """
+        The backstop.
+
+        `.update()` runs no model code, so neither the settings flag nor
+        `clean()` is consulted. The CHECK constraint is what stops an equity
+        campaign existing without naming its authorisation.
+        """
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Campaign.objects.filter(pk=self.campaign.pk).update(
+                    funding_model=FundingModel.EQUITY_INVESTMENT, licence_reference=""
+                )
+
+    def test_reward_donation_campaigns_are_unaffected(self):
+        self.assertEqual(self.campaign.funding_model, FundingModel.REWARD_DONATION)
+        self.campaign.summary_en = "Still fine to edit"
+        self.campaign.save()
