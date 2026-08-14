@@ -96,7 +96,24 @@ INSTALLED_APPS = [
     "rest_framework_simplejwt",
     "corsheaders",
     "django_filters",
-    # local
+    # ------------------------------------------------------------------
+    # Control plane — identity, tenancy and authorisation.
+    #
+    # These four apps are the security boundary and are loaded before any
+    # feature app, because every feature app's permissions resolve through
+    # them. Their tables live in `public`; per-organisation private schemas
+    # are provisioned by apps.organisations.schemas and hold only the models
+    # in apps/organisations/workspace.py.
+    # ------------------------------------------------------------------
+    "apps.identity",
+    "apps.organisations",
+    "apps.authorisation",
+    "apps.verification",
+    "apps.administration",
+    "apps.audit",
+    # ------------------------------------------------------------------
+    # Feature plane.
+    # ------------------------------------------------------------------
     "apps.accounts",
     "apps.tenancy",
     "apps.security",
@@ -128,6 +145,10 @@ MIDDLEWARE = [
     "apps.security.middleware.RateLimitMiddleware",
     "apps.security.middleware.ConsoleIPAllowlistMiddleware",
     "apps.tenancy.middleware.TenantMiddleware",
+    # Resolves the ActorContext. Must run after authentication (it needs
+    # request.user) and before any view, since every authorisation decision
+    # downstream reads request.actor and nothing else.
+    "apps.authorisation.middleware.ContextMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
